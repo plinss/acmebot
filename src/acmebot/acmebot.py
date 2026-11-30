@@ -2772,6 +2772,7 @@ class AcmeManager:
 
         for private_key_data in processed_keys:
             private_key_name = private_key_data.name
+            private_key_config = private_keys[private_key_name]
 
             if ((not private_key_data.issued_certificates) and (private_key_data.generated_key or private_key_data.rolled_key)):
                 self._warn('No certificates issued for private key ', private_key_name, ' skipping key updates\n', code=WarningCode.CONFIG)
@@ -2925,6 +2926,7 @@ class AcmeManager:
 
             # save any generated params for certs not issued
             for certificate_name in certificate_params:
+                key_certificate_config = key_certificates[certificate_name]
                 dhparam_pem, ecparam_pem, generated_params = certificate_params[certificate_name]
                 if (generated_params):
                     certificate_key_types = self._get_list(key_certificate_config, 'key_types', private_key_data.key_options.keys())
@@ -2970,6 +2972,7 @@ class AcmeManager:
                 if (private_key_data.generated_key or private_key_data.rolled_key or generated_backup_key):
                     self._status('Private keys for ', private_key_name, ' installed\n')
                 for certificate_name in saved_certificates:
+                    key_certificate_config = key_certificates[certificate_name]
                     for key_type in saved_certificates[certificate_name]:
                         self._status(key_type.upper(), ' certificate ', certificate_name, ' installed\n')
                         self.update_services(self._option_list(key_certificate_config, 'services'))
@@ -2978,7 +2981,7 @@ class AcmeManager:
                                 if (not self._zone_key(zone_name)):
                                     updated_key_zones.add(zone_name)
                 if (generated_backup_key or generated_hpkp_headers):    # reload services for all certificates
-                    for certificate_name in key_certificates:
+                    for certificate_name, key_certificate_config in key_certificates.items():
                         self.update_services(self._option_list(key_certificate_config, 'services'))
 
             except Exception as error:
@@ -3022,6 +3025,7 @@ class AcmeManager:
                 archive_date = datetime.datetime.now()
                 processed_tlsa = set()
                 for certificate_name, key_type in revoked_certificates:
+                    key_certificate_config = key_certificates[certificate_name]
                     self.archive_certificate('certificate', certificate_name, key_type, archive_name=private_key_name, archive_date=archive_date)
                     self.archive_certificate('full_certificate', certificate_name, key_type, archive_name=private_key_name, archive_date=archive_date)
                     self.archive_chain(certificate_name, key_type, archive_name=private_key_name, archive_date=archive_date)
@@ -3134,7 +3138,7 @@ class AcmeManager:
 
             transactions = []
             key_certificates = private_key_config.get('certificates', {})
-            for certificate_name in key_certificates:
+            for certificate_name, key_certificate_config in key_certificates.items():
                 ct_submit_logs = self._option_list(key_certificate_config, 'ct_submit_logs')
                 if (ct_submit_logs):
                     certificate_key_types = self._get_list(key_certificate_config, 'key_types', key_options.keys())
