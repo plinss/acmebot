@@ -608,6 +608,8 @@ All of these need only be present when the desired value is different from the d
   The default value is ``30``.
 * ``authorization_delay`` specifies the number of seconds to wait between authorization checks.
   The default value is ``10``.
+* ``pre_authorize`` specifies the if certificate domain names should be authorized without issuing a certificate.
+  The default value is ``true``.
 * ``cert_poll_time`` specifies the number of seconds to wait for a certificate to be issued.
   The default value is ``30``.
 * ``max_ocsp_verify_attempts`` specifies the number of times to check for OCSP staples during verification.
@@ -664,6 +666,7 @@ Example::
             "dns_lookup_delay": 10,
             "max_authorization_attempts": 30,
             "authorization_delay": 10,
+            "pre_authorize": true,
             "min_run_delay": 300,
             "max_run_delay": 3600,
             "acme_directory_url": "https://acme-v02.api.letsencrypt.org/directory",
@@ -868,6 +871,8 @@ The name of each certificate is used as the name of the certificate files.
   Automatic rollover and expiration notices can be disabled by setting this to ``0`` or ``null``.
 * ``auto_rollover`` specifies if the tool should automatically rollover the private key when it expires.
   The default value is the value specified in the ``settings`` section.
+* ``pre_authorize`` specifies the if certificate domain names should be authorized without issuing a certificate.
+  The default value is the value specified in the ``settings`` section.
 * ``hpkp_days`` specifies the number of days that HPKP pins should be cached by clients.
   The default value is the value specified in the ``settings`` section.
   HPKP pin files can be turned off by setting this value to ``0`` or ``null``.
@@ -934,7 +939,7 @@ As such, it is an error to specify a certificate using the same name in both the
 
 The private key and certificate settings are identical to those specified in the ``certificates`` section,
 except settings relevant to the private key: ``key_size``, ``key_curve``, ``key_cipher``, ``key_passphrase``, ``key_provided``, ``expiration_days``, ``auto_rollover``, ``hpkp_days``, ``pin_subdomains``, and ``hpkp_report_uri`` are specified in the private key object rather than the certificate object.
-The ``key_types`` setting may be specified in the certificate, private key, or both.
+The ``key_types``, ``ocsp_must_staple``, ``pre_authorize``, ``dhparam_size``, ``ecparam_curve``, ``services``, and ``ct_submit_logs`` settings may be specified in the certificate, private key, or both.
 If specified in the private key, it acts as a default value for all certificates using that key.
 
 Example::
@@ -1097,6 +1102,8 @@ while the follower issues the certificates.
 
 It is not necessary to specify host name authorizations for any host names used by configured certificates,
 but it is not an error to have overlap.
+Note that host names specified only in certificates will only be authorized if the ``pre_authorization`` setting
+for the certificate is ``true`` or the ``--auth`` command-line option is specified.
 
 Authorizations are specified per DNS zone so that associated DNS updates happen in the correct zone.
 

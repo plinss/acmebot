@@ -299,6 +299,7 @@ class AcmeManager:
                 'max_domains_per_order': 100,
                 'max_authorization_attempts': 30,
                 'authorization_delay': 10,
+                'pre_authorize': True,
                 'cert_poll_time': 30,
                 'max_ocsp_verify_attempts': 10,
                 'ocsp_verify_retry_delay': 5,
@@ -1075,16 +1076,21 @@ class AcmeManager:
                 return key_data
         return None
 
-    def _option(self, config, key):
+    def _option(self, config, key, parent_config = None):
+        if (parent_config is not None):
+            return config.get(key, parent_config.get(key, self._setting(key)))
         return config.get(key, self._setting(key))
 
-    def _option_list(self, config, key):
-        value = config.get(key, self._setting(key))
+    def _option_list(self, config, key, parent_config = None):
+        if (parent_config is not None):
+            value = config.get(key, parent_config.get(key, self._setting(key)))
+        else:
+            value = config.get(key, self._setting(key))
         return value if (isinstance(value, collections.abc.Iterable) and not isinstance(value, str)) else [] if (value is None) else [value]
 
-    def _option_int(self, config, key):
+    def _option_int(self, config, key, parent_config = None):
         try:
-            return int(self._option(config, key))
+            return int(self._option(config, key, parent_config))
         except Exception:
             return 0
 
@@ -1958,36 +1964,36 @@ class AcmeManager:
                     self._fatal('Certificate ', certificate_name, ' already configured with private key\n', code=ErrorCode.CONFIG)
             del self.config['certificates']
 
-        for private_key_name in private_keys:
+        for private_key_name, private_key_config in private_keys.items():
             for config_key in ('key_curve', 'key_cipher', 'key_passphrase', 'key_provided',
                                'auto_rollover', 'pin_subdomains', 'hpkp_report_uri'):
-                private_keys[private_key_name][config_key] = self._option(private_keys[private_key_name], config_key)
+                private_key_config[config_key] = self._option(private_key_config, config_key)
             for config_key in ('key_size', 'expiration_days', 'hpkp_days'):
-                private_keys[private_key_name][config_key] = self._option_int(private_keys[private_key_name], config_key)
+                private_key_config[config_key] = self._option_int(private_key_config, config_key)
             for config_key in ('key_types', ):
-                private_keys[private_key_name][config_key] = self._option_list(private_keys[private_key_name], config_key)
+                private_key_config[config_key] = self._option_list(private_key_config, config_key)
 
-            key_certificates = private_keys[private_key_name].get('certificates', {})
+            key_certificates = private_key_config.get('certificates', {})
             if (not key_certificates):
                 self._fatal('No certificates defined for private key ', private_key_name, '\n', code=ErrorCode.CONFIG)
             all_certificate_key_types = set()
-            private_key_types = list(self._get_key_options(private_keys[private_key_name]).keys())
-            for certificate_name in key_certificates:
-                if (key_certificates[certificate_name] is None):
-                    key_certificates[certificate_name] = {}
+            private_key_types = list(self._get_key_options(private_key_config).keys())
+            for certificate_name, key_certificate_config in key_certificates.items():
+                if (key_certificate_config is None):
+                    key_certificate_config = {}
 
-                common_name = key_certificates[certificate_name].get('common_name', certificate_name)
-                key_certificates[certificate_name]['common_name'] = common_name
+                common_name = key_certificate_config.get('common_name', certificate_name)
+                key_certificate_config['common_name'] = common_name
 
-                if ('alt_names' not in key_certificates[certificate_name]):
+                if ('alt_names' not in key_certificate_config):
                     registered_name, host_name = self._split_registered_domain(common_name)
-                    key_certificates[certificate_name]['alt_names'] = {registered_name: [host_name]}
-                elif ('@' in key_certificates[certificate_name]['alt_names']):
-                    key_certificates[certificate_name]['alt_names'][common_name] = key_certificates[certificate_name]['alt_names']['@']
-                    del key_certificates[certificate_name]['alt_names']['@']
+                    key_certificate_config['alt_names'] = {registered_name: [host_name]}
+                elif ('@' in key_certificate_config['alt_names']):
+                    key_certificate_config['alt_names'][common_name] = key_certificate_config['alt_names']['@']
+                    del key_certificate_config['alt_names']['@']
                 alt_names = []
-                for zone_name in key_certificates[certificate_name]['alt_names']:
-                    alt_names += self._get_domain_names(key_certificates[certificate_name]['alt_names'], zone_name)
+                for zone_name in key_certificate_config['alt_names']:
+                    alt_names += self._get_domain_names(key_certificate_config['alt_names'], zone_name)
                 if (common_name not in alt_names):
                     self._fatal('Certificate common name "', common_name, '" not listed in alt_names in certificate ', certificate_name, '\n',
                                 code=ErrorCode.CONFIG)
@@ -1999,20 +2005,20 @@ class AcmeManager:
                         self._fatal('alt_name ', host_name, ' conflicts with ', overlap_host_name, ' in certificate ', certificate_name, '\n',
                                     code=ErrorCode.CONFIG)
 
-                certificate_key_types = self._get_list(key_certificates[certificate_name], 'key_types', private_key_types)
-                key_certificates[certificate_name]['key_types'] = certificate_key_types
+                certificate_key_types = self._get_list(key_certificate_config, 'key_types', private_key_types)
+                key_certificate_config['key_types'] = certificate_key_types
                 all_certificate_key_types |= set(certificate_key_types)
 
-                for config_key in ('ocsp_must_staple', ):
-                    key_certificates[certificate_name][config_key] = self._option(key_certificates[certificate_name], config_key)
+                for config_key in ('ocsp_must_staple', 'pre_authorize'):
+                    key_certificate_config[config_key] = self._option(key_certificate_config, config_key, private_key_config)
                 for config_key in ('dhparam_size', ):
-                    key_certificates[certificate_name][config_key] = self._option_int(key_certificates[certificate_name], config_key)
+                    key_certificate_config[config_key] = self._option_int(key_certificate_config, config_key, private_key_config)
                 for config_key in ('services', 'ecparam_curve', 'ct_submit_logs'):
-                    key_certificates[certificate_name][config_key] = self._option_list(key_certificates[certificate_name], config_key)
+                    key_certificate_config[config_key] = self._option_list(key_certificate_config, config_key, private_key_config)
 
-                if ('verify' in key_certificates[certificate_name]):
+                if ('verify' in key_certificate_config):
                     verify_list = []
-                    for verify in self._get_list(key_certificates[certificate_name], 'verify'):
+                    for verify in self._get_list(key_certificate_config, 'verify'):
                         if (verify is None):
                             continue
                         if (isinstance(verify, int)):
@@ -2034,11 +2040,11 @@ class AcmeManager:
                                     if (not self._host_in_list(host_name, alt_names)):
                                         self._fatal('Verify host ', host_name, ' not specified in certificate ', certificate_name, '\n', code=ErrorCode.CONFIG)
                         verify_list.append(verify)
-                    key_certificates[certificate_name]['verify'] = verify_list
+                    key_certificate_config['verify'] = verify_list
                 else:
-                    key_certificates[certificate_name]['verify'] = self.config['settings']['verify']
-            private_keys[private_key_name]['certificates'] = key_certificates
-            private_keys[private_key_name]['key_types'] = list(all_certificate_key_types)
+                    key_certificate_config['verify'] = self.config['settings']['verify']
+            private_key_config['certificates'] = key_certificates
+            private_key_config['key_types'] = list(all_certificate_key_types)
         self.config['private_keys'] = private_keys
 
     def _user_agent(self):
@@ -2455,17 +2461,19 @@ class AcmeManager:
     def process_authorizations(self, private_key_names=[]):
         domain_names = collections.OrderedDict()
 
-        # gather domain names from all specified certtificates
+        # gather domain names from all specified certificates
         private_keys = self._config('private_keys')
-        for private_key_name in private_keys:
+        for private_key_name, private_key_config in private_keys.items():
             if (private_key_names and (private_key_name not in private_key_names)):
                 continue
-            key_certificates = private_keys[private_key_name].get('certificates', {})
-            for certificate_name in key_certificates:
-                for zone_name in key_certificates[certificate_name]['alt_names']:
+            key_certificates = private_key_config.get('certificates', {})
+            for certificate_name, key_certificate_config in key_certificates.items():
+                if ((not key_certificate_config['pre_authorize']) and (not self.args.auth)):
+                    continue
+                for zone_name in key_certificate_config['alt_names']:
                     if (zone_name not in domain_names):
                         domain_names[zone_name] = []
-                    for domain_name in self._get_domain_names(key_certificates[certificate_name]['alt_names'], zone_name):
+                    for domain_name in self._get_domain_names(key_certificate_config['alt_names'], zone_name):
                         if (domain_name not in domain_names[zone_name]):
                             domain_names[zone_name].append(domain_name)
 
@@ -2517,24 +2525,24 @@ class AcmeManager:
         updated_key_zones = set()
         processed_keys = []
 
-        for private_key_name in private_keys:
+        for private_key_name, private_key_config in private_keys.items():
             if (private_key_names and (private_key_name not in private_key_names)):
                 continue
 
             self._debug('Processing private key ', private_key_name, '\n')
 
-            key_options = self._get_key_options(private_keys[private_key_name])
+            key_options = self._get_key_options(private_key_config)
             if (not key_options):
                 self._error('No configured private key types for ', private_key_name, '\n', code=ErrorCode.CONFIG)
                 continue
 
-            hpkp_days = self._option_int(private_keys[private_key_name], 'hpkp_days')
-            expiration_days = self._option_int(private_keys[private_key_name], 'expiration_days')
+            hpkp_days = self._option_int(private_key_config, 'hpkp_days')
+            expiration_days = self._option_int(private_key_config, 'expiration_days')
 
             rolled_private_key = False
             generated_private_key = False
             changed_private_key = False
-            manage_keys = not self._option(private_keys[private_key_name], 'key_provided')
+            manage_keys = not self._option(private_key_config, 'key_provided')
 
             key_cipher_data = self.key_cipher_data(private_key_name)
             backup_keys = {}
@@ -2570,7 +2578,7 @@ class AcmeManager:
             rollover = False
             if (manage_keys
                 and (self.args.rollover
-                     or (self._option(private_keys[private_key_name], 'auto_rollover')
+                     or (self._option(private_key_config, 'auto_rollover')
                          and self._need_to_rollover(oldest_key_age, expiration_days)))):
                 if (self.args.force_rollover or self._safe_to_rollover(youngest_key_age, hpkp_days)):
                     rollover = True
@@ -2648,16 +2656,16 @@ class AcmeManager:
                 continue
 
             issued_certificates = []
-            key_certificates = private_keys[private_key_name].get('certificates', {})
-            for certificate_name in key_certificates:
+            key_certificates = private_key_config.get('certificates', {})
+            for certificate_name, key_certificate_config in key_certificates.items():
                 self._debug('Processing certificate ', certificate_name, '\n')
 
                 alt_names = []
-                for zone_name in key_certificates[certificate_name]['alt_names']:
-                    alt_names += self._get_domain_names(key_certificates[certificate_name]['alt_names'], zone_name)
+                for zone_name in key_certificate_config['alt_names']:
+                    alt_names += self._get_domain_names(key_certificate_config['alt_names'], zone_name)
 
-                common_name = key_certificates[certificate_name].get('common_name', certificate_name)
-                certificate_key_types = self._get_list(key_certificates[certificate_name], 'key_types', key_options.keys())
+                common_name = key_certificate_config.get('common_name', certificate_name)
+                certificate_key_types = self._get_list(key_certificate_config, 'key_types', key_options.keys())
                 issue_certificate_key_types = []
                 for key_type in certificate_key_types:
                     if ((key_type not in keys) or (not keys[key_type].key)):
@@ -2695,7 +2703,7 @@ class AcmeManager:
                                 replace_certificate = True
 
                             cert_has_must_staple = self.has_oscp_must_staple(existing_certificate)
-                            if (cert_has_must_staple != self._option(key_certificates[certificate_name], 'ocsp_must_staple')):
+                            if (cert_has_must_staple != self._option(key_certificate_config, 'ocsp_must_staple')):
                                 self._info(key_type.upper(), ' certificate ', certificate_name,
                                            ' has' if (cert_has_must_staple) else ' does not have',
                                            ' ocsp_must_staple option\n')
@@ -2722,16 +2730,16 @@ class AcmeManager:
                     issue_certificate_key_types.append(key_type)
 
                 domain_names = collections.OrderedDict()
-                for zone_name in key_certificates[certificate_name]['alt_names']:
+                for zone_name in key_certificate_config['alt_names']:
                     if (zone_name not in domain_names):
                         domain_names[zone_name] = []
-                    for domain_name in self._get_domain_names(key_certificates[certificate_name]['alt_names'], zone_name):
+                    for domain_name in self._get_domain_names(key_certificate_config['alt_names'], zone_name):
                         if (domain_name not in domain_names[zone_name]):
                             domain_names[zone_name].append(domain_name)
 
                 for key_type in issue_certificate_key_types:
                     csr_pem = self.generate_csr(keys[key_type].key, common_name, alt_names,
-                                                self._option(key_certificates[certificate_name], 'ocsp_must_staple'))
+                                                self._option(key_certificate_config, 'ocsp_must_staple'))
                     self._info('Requesting ', key_type.upper(), ' certificate for ', common_name,
                                (' with alt names: ' + ', '.join(alt_names)) if (alt_names) else '', '\n')
                     try:
@@ -2754,7 +2762,7 @@ class AcmeManager:
 
                     self._debug('New ', key_type.upper(), ' certificate issued\n')
                     issued_certificates.append(CertificateData(certificate_name, key_type, certificate, chain,
-                                                               key_certificates[certificate_name]))
+                                                               key_certificate_config))
 
             processed_keys.append(PrivateKeyData(private_key_name, key_options, keys, backup_keys, previous_keys,
                                                  generated_private_key, rolled_private_key, changed_private_key, issued_certificates))
@@ -2813,10 +2821,10 @@ class AcmeManager:
 
             # verify and generate hpkp headers
             generated_hpkp_headers = False
-            hpkp_days = self._option_int(private_keys[private_key_name], 'hpkp_days')
+            hpkp_days = self._option_int(private_key_config, 'hpkp_days')
             if (0 < hpkp_days) and (self._directory('hpkp')):
-                pin_subdomains = self._option(private_keys[private_key_name], 'pin_subdomains')
-                hpkp_report_uri = self._option(private_keys[private_key_name], 'hpkp_report_uri')
+                pin_subdomains = self._option(private_key_config, 'pin_subdomains')
+                hpkp_report_uri = self._option(private_key_config, 'hpkp_report_uri')
                 keys = ([private_key_data.keys[key_type].key for key_type in private_key_data.key_options if private_key_data.keys[key_type].key]
                         + [private_key_data.backup_keys[key_type].key for key_type in private_key_data.key_options
                            if private_key_data.backup_keys[key_type].key]
@@ -2830,9 +2838,9 @@ class AcmeManager:
                     generated_hpkp_headers = True
 
             # verify DH and EC params for all certificates
-            key_certificates = private_keys[private_key_name].get('certificates', {})
+            key_certificates = private_key_config.get('certificates', {})
             certificate_params = {}
-            for certificate_name in key_certificates:
+            for certificate_name, key_certificate_config in key_certificates.items():
                 generated_params = False
                 if (not (private_key_data.rolled_key or private_key_data.changed_key)):
                     dhparam_pem, ecparam_pem = self.load_params(certificate_name)
@@ -2841,7 +2849,7 @@ class AcmeManager:
                 hold_dhparam_pem = dhparam_pem
                 hold_ecparam_pem = ecparam_pem
 
-                specified_dhparam_size = self._option_int(key_certificates[certificate_name], 'dhparam_size')
+                specified_dhparam_size = self._option_int(key_certificate_config, 'dhparam_size')
                 dhparam_size = min(specified_dhparam_size, 2048) if self.args.quick else specified_dhparam_size
                 if (dhparam_pem and dhparam_size):
                     existing_dhparam_size = self.dhparam_size(dhparam_pem)
@@ -2857,7 +2865,7 @@ class AcmeManager:
                         self._error('Diffie-Hellman parameters generation failed for ', dhparam_size, ' bits\n', code=ErrorCode.PARAM)
                         dhparam_pem = hold_dhparam_pem
 
-                ecparam_curves = self._option_list(key_certificates[certificate_name], 'ecparam_curve')
+                ecparam_curves = self._option_list(key_certificate_config, 'ecparam_curve')
                 specified_ecparam_pem = self.generate_ecparam(ecparam_curves) if (ecparam_curves) else None
                 if (ecparam_pem and ecparam_curves and (ecparam_pem != specified_ecparam_pem)):
                     self._info('Elliptical curve parameters for ', certificate_name, ' are not curve ', ':'.join(ecparam_curves), '\n')
@@ -2919,7 +2927,7 @@ class AcmeManager:
             for certificate_name in certificate_params:
                 dhparam_pem, ecparam_pem, generated_params = certificate_params[certificate_name]
                 if (generated_params):
-                    certificate_key_types = self._get_list(key_certificates[certificate_name], 'key_types', private_key_data.key_options.keys())
+                    certificate_key_types = self._get_list(key_certificate_config, 'key_types', private_key_data.key_options.keys())
                     for key_type in certificate_key_types:
                         if ((not private_key_data.keys[key_type].key)
                                 or ((certificate_name in saved_certificates) and (key_type in saved_certificates[certificate_name]))):
@@ -2964,14 +2972,14 @@ class AcmeManager:
                 for certificate_name in saved_certificates:
                     for key_type in saved_certificates[certificate_name]:
                         self._status(key_type.upper(), ' certificate ', certificate_name, ' installed\n')
-                        self.update_services(self._option_list(key_certificates[certificate_name], 'services'))
+                        self.update_services(self._option_list(key_certificate_config, 'services'))
                         if (not self._setting('follower_mode')):
-                            for zone_name in key_certificates[certificate_name]['alt_names']:
+                            for zone_name in key_certificate_config['alt_names']:
                                 if (not self._zone_key(zone_name)):
                                     updated_key_zones.add(zone_name)
                 if (generated_backup_key or generated_hpkp_headers):    # reload services for all certificates
                     for certificate_name in key_certificates:
-                        self.update_services(self._option_list(key_certificates[certificate_name], 'services'))
+                        self.update_services(self._option_list(key_certificate_config, 'services'))
 
             except Exception as error:
                 self._error('Unable to install keys and certificates for ', private_key_name, '\n', self._indent(error), '\n', code=ErrorCode.PERMISSION)
@@ -2985,18 +2993,18 @@ class AcmeManager:
         updated_key_zones = set()
         updated_tlsa_zones = collections.OrderedDict()
 
-        for private_key_name in private_key_names:
+        for private_key_name, private_key_config in private_key_names.items():
             if (private_key_name in private_keys):
-                key_options = self._get_key_options(private_keys[private_key_name])
+                key_options = self._get_key_options(private_key_config)
                 if (not key_options):
                     self._error('No configured private key types for ', private_key_name, '\n', code=ErrorCode.CONFIG)
                     continue
 
-                key_certificates = private_keys[private_key_name].get('certificates', {})
+                key_certificates = private_key_config.get('certificates', {})
                 revoked_certificates = []
                 certificate_count = 0
                 for certificate_name in key_certificates:
-                    certificate_key_types = self._get_list(key_certificates[certificate_name], 'key_types', key_options.keys())
+                    certificate_key_types = self._get_list(key_certificate_config, 'key_types', key_options.keys())
                     for key_type in certificate_key_types:
                         certificate = self.load_certificate('certificate', certificate_name, key_type)
                         if (certificate):
@@ -3019,18 +3027,18 @@ class AcmeManager:
                     self.archive_chain(certificate_name, key_type, archive_name=private_key_name, archive_date=archive_date)
                     self.archive_private_key('full_key', certificate_name, key_type, archive_name=private_key_name, archive_date=archive_date)
                     self.archive_params(certificate_name, archive_name=private_key_name, archive_date=archive_date)
-                    ct_submit_logs = self._option_list(key_certificates[certificate_name], 'ct_submit_logs')
+                    ct_submit_logs = self._option_list(key_certificate_config, 'ct_submit_logs')
                     for ct_log_name in ct_submit_logs:
                         self.archive_sct(certificate_name, key_type, ct_log_name, archive_name=private_key_name, archive_date=archive_date)
 
                     if (not self._setting('follower_mode')):
-                        for zone_name in key_certificates[certificate_name]['alt_names']:
+                        for zone_name in key_certificate_config['alt_names']:
                             if (not self._zone_key(zone_name)):
                                 updated_key_zones.add(zone_name)
                     if (certificate_name not in processed_tlsa):
                         processed_tlsa.add(certificate_name)
 
-                        tlsa_records = key_certificates[certificate_name].get('tlsa_records', {})
+                        tlsa_records = key_certificate_config.get('tlsa_records', {})
                         for zone_name in tlsa_records:
                             if (self._zone_key(zone_name)):
                                 if (zone_name not in updated_tlsa_zones):
@@ -3058,11 +3066,11 @@ class AcmeManager:
 
         root_certificates = list(self.load_root_certificates().values())
 
-        for private_key_name in private_keys:
+        for private_key_name, private_key_config in private_keys.items():
             if (private_key_names and (private_key_name not in private_key_names)):
                 continue
 
-            key_options = self._get_key_options(private_keys[private_key_name])
+            key_options = self._get_key_options(private_key_config)
             if (not key_options):
                 self._error('No configured private key types for ', private_key_name, '\n', code=ErrorCode.CONFIG)
                 continue
@@ -3080,13 +3088,13 @@ class AcmeManager:
                 self._error('Unable to load private key ', error, '\n', code=ErrorCode.KEY)
                 continue
 
-            key_certificates = private_keys[private_key_name].get('certificates', {})
-            for certificate_name in key_certificates:
-                tlsa_records = key_certificates[certificate_name].get('tlsa_records', {})
+            key_certificates = private_key_config.get('certificates', {})
+            for certificate_name, key_certificate_config in key_certificates.items():
+                tlsa_records = key_certificate_config.get('tlsa_records', {})
                 if (tlsa_records):
                     certificates = []
                     chain = []
-                    certificate_key_types = self._get_list(key_certificates[certificate_name], 'key_types', key_options.keys())
+                    certificate_key_types = self._get_list(key_certificate_config, 'key_types', key_options.keys())
                     for key_type in certificate_key_types:
                         certificate = self.load_certificate('certificate', certificate_name, key_type)
                         if (not certificate):
@@ -3115,21 +3123,21 @@ class AcmeManager:
             return
 
         private_keys = self._config('private_keys')
-        for private_key_name in private_keys:
+        for private_key_name, private_key_config in private_keys.items():
             if (private_key_names and (private_key_name not in private_key_names)):
                 continue
 
-            key_options = self._get_key_options(private_keys[private_key_name])
+            key_options = self._get_key_options(private_key_config)
             if (not key_options):
                 self._error('No configured private key types for ', private_key_name, '\n', code=ErrorCode.CONFIG)
                 continue
 
             transactions = []
-            key_certificates = private_keys[private_key_name].get('certificates', {})
+            key_certificates = private_key_config.get('certificates', {})
             for certificate_name in key_certificates:
-                ct_submit_logs = self._option_list(key_certificates[certificate_name], 'ct_submit_logs')
+                ct_submit_logs = self._option_list(key_certificate_config, 'ct_submit_logs')
                 if (ct_submit_logs):
-                    certificate_key_types = self._get_list(key_certificates[certificate_name], 'key_types', key_options.keys())
+                    certificate_key_types = self._get_list(key_certificate_config, 'key_types', key_options.keys())
                     for key_type in certificate_key_types:
                         certificate = self.load_certificate('certificate', certificate_name, key_type)
                         if (certificate):
@@ -3147,7 +3155,7 @@ class AcmeManager:
                                     self._add_hook('sct_installed', key_name=private_key_name, key_type=key_type,
                                                    certificate_name=certificate_name, ct_log_name=ct_log_name,
                                                    sct_file=self._file_path('sct', certificate_name, key_type, ct_log_name=ct_log_name))
-                                    self.update_services(self._option_list(key_certificates[certificate_name], 'services'))
+                                    self.update_services(self._option_list(key_certificate_config, 'services'))
                         else:
                             self._error(key_type.upper(), ' certificate ', certificate_name, ' not found\n', code=ErrorCode.CONFIG)
 
@@ -3166,19 +3174,19 @@ class AcmeManager:
         default_ocsp_responder_urls = self._setting_list('ocsp_responder_urls')
 
         private_keys = self._config('private_keys')
-        for private_key_name in private_keys:
+        for private_key_name, private_key_config in private_keys.items():
             if (private_key_names and (private_key_name not in private_key_names)):
                 continue
 
-            key_options = self._get_key_options(private_keys[private_key_name])
+            key_options = self._get_key_options(private_key_config)
             if (not key_options):
                 self._error('No configured private key types for ', private_key_name, '\n', code=ErrorCode.CONFIG)
                 continue
 
             transactions = []
-            key_certificates = private_keys[private_key_name].get('certificates', {})
-            for certificate_name in key_certificates:
-                certificate_key_types = self._get_list(key_certificates[certificate_name], 'key_types', key_options.keys())
+            key_certificates = private_key_config.get('certificates', {})
+            for certificate_name, key_certificate_config in key_certificates.items():
+                certificate_key_types = self._get_list(key_certificate_config, 'key_types', key_options.keys())
                 for key_type in certificate_key_types:
                     certificate = self.load_certificate('certificate', certificate_name, key_type)
                     if (not certificate):
@@ -3196,7 +3204,7 @@ class AcmeManager:
                         last_update = None
 
                     ocsp_urls = (asn1crypto_certificate.ocsp_urls
-                                 or self._get_list(key_certificates[certificate_name], 'ocsp_responder_urls', default_ocsp_responder_urls))
+                                 or self._get_list(key_certificate_config, 'ocsp_responder_urls', default_ocsp_responder_urls))
                     if (ocsp_urls):
                         chain = self.load_chain(certificate_name, key_type)
                         issuer_certificate = chain[0] if (chain) else root_certificates[key_type]
@@ -3243,7 +3251,7 @@ class AcmeManager:
                                         self._add_hook('ocsp_installed', key_name=private_key_name, key_type=key_type,
                                                        certificate_name=certificate_name,
                                                        ocsp_file=self._file_path('ocsp', certificate_name, key_type))
-                                        self.update_services(self._option_list(key_certificates[certificate_name], 'services'))
+                                        self.update_services(self._option_list(key_certificate_config, 'services'))
                                         break
                                     else:
                                         self._warn(key_type.upper(), ' certificate ', certificate_name, ' has OCSP status "', ocsp_status.upper(), '"',
@@ -3546,11 +3554,11 @@ class AcmeManager:
         root_certificates = self.load_root_certificates()
 
         private_keys = self._config('private_keys')
-        for private_key_name in private_keys:
+        for private_key_name, private_key_config in private_keys.items():
             if (private_key_names and (private_key_name not in private_key_names)):
                 continue
 
-            key_options = self._get_key_options(private_keys[private_key_name])
+            key_options = self._get_key_options(private_key_config)
             if (not key_options):
                 self._error('No configured private key types for ', private_key_name, '\n', code=ErrorCode.CONFIG)
                 continue
@@ -3568,15 +3576,15 @@ class AcmeManager:
                 self._error('Unable to load private key ', error, '\n', code=ErrorCode.KEY)
                 continue
 
-            key_certificates = private_keys[private_key_name].get('certificates', {})
-            for certificate_name in key_certificates:
-                verify_list = self._option_list(key_certificates[certificate_name], 'verify')
+            key_certificates = private_key_config.get('certificates', {})
+            for certificate_name, key_certificate_config in key_certificates.items():
+                verify_list = self._option_list(key_certificate_config, 'verify')
                 if (verify_list):
                     alt_names = []
-                    for zone_name in key_certificates[certificate_name]['alt_names']:
-                        alt_names += self._get_domain_names(key_certificates[certificate_name]['alt_names'], zone_name)
+                    for zone_name in key_certificate_config['alt_names']:
+                        alt_names += self._get_domain_names(key_certificate_config['alt_names'], zone_name)
 
-                    certificate_key_types = self._get_list(key_certificates[certificate_name], 'key_types', key_options.keys())
+                    certificate_key_types = self._get_list(key_certificate_config, 'key_types', key_options.keys())
                     for key_type in certificate_key_types:
                         certificate = self.load_certificate('certificate', certificate_name, key_type)
                         chain = self.load_chain(certificate_name, key_type)
@@ -3638,16 +3646,16 @@ class AcmeManager:
         with self._open_file(pid_file_path, mode='w') as pid_file:
             pid_file.write(str(os.getpid()))
         try:
-            if (not (self.args.revoke or self.args.auth or self.args.certs or self.args.tlsa or self.args.sct or self.args.ocsp or self.args.verify
-                     or self.args.register or self.args.export_client or self.args.show_config)):
-                self.args.auth = True
-                self.args.certs = True
-                self.args.tlsa = True
-                self.args.sct = True
-                self.args.ocsp = True
-                self.args.verify = True
+            specific_operation = (self.args.revoke or self.args.auth or self.args.certs or self.args.tlsa or self.args.sct or self.args.ocsp
+                                  or self.args.verify or self.args.register or self.args.export_client or self.args.show_config)
+            do_auth = (self.args.auth or (not specific_operation))
+            do_certs = (self.args.certs or (not specific_operation))
+            do_tlsa = (self.args.tlsa or (not specific_operation))
+            do_sct = (self.args.sct or (not specific_operation))
+            do_ocsp = (self.args.ocsp or (not specific_operation))
+            do_verify = (self.args.verify or (not specific_operation))
 
-            if (self.args.revoke or self.args.auth or self.args.certs or self.args.register or self.args.export_client):
+            if (do_auth or do_certs or self.args.revoke or self.args.register or self.args.export_client):
                 self.connect_client()
 
             if (self.args.revoke):
@@ -3655,19 +3663,19 @@ class AcmeManager:
                     self._fatal('Revocation must explicitly specify private key names\n')
                 else:
                     self.revoke_certificates(self.args.private_key_names)
-            if (self.args.auth and not self._setting('follower_mode')):
+            if (do_auth and not self._setting('follower_mode')):
                 self.process_authorizations(self.args.private_key_names)
-            if (self.args.certs):
+            if (do_certs):
                 self.process_certificates(self._setting('follower_mode'), self.args.private_key_names)
-            if (self.args.tlsa):
+            if (do_tlsa):
                 self.update_tlsa_records(self.args.private_key_names)
-            if (self.args.sct):
+            if (do_sct):
                 self.update_signed_certificate_timestamps(self.args.private_key_names)
-            if (self.args.ocsp):
+            if (do_ocsp):
                 self.update_ocsp_responses(self.args.private_key_names)
-            if (self.reload_services() and self.args.verify):
+            if (self.reload_services() and do_verify):
                 time.sleep(5)   # allow time for services to reload before verification
-            if (self.args.verify):
+            if (do_verify):
                 self.verify_certificate_installation(self.args.private_key_names)
             if (self.args.export_client):
                 self.export_client_key()
