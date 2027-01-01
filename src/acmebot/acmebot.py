@@ -3384,7 +3384,10 @@ class AcmeManager:
             time.sleep(delay_seconds)
             if (self._process_running(pid_file_path)):
                 self._detail('Waiting for other running client instance\n')
+                wait_start = datetime.datetime.now()
                 while (self._process_running(pid_file_path)):
+                    if (datetime.timedelta(hours=24) < (datetime.datetime.now() - wait_start)):
+                        self._fatal('Waited for over 24 hours\n')
                     time.sleep(random.randrange(5, 30))
         else:
             if (self._process_running(pid_file_path)):
